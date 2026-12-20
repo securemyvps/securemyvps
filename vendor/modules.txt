@@ -1,0 +1,5 @@
+# github.com/vpsinspect/vpsinspect v0.1.2
+## explicit; go 1.26
+github.com/vpsinspect/vpsinspect/pkg/checks
+github.com/vpsinspect/vpsinspect/pkg/facts
+github.com/vpsinspect/vpsinspect/pkg/guide

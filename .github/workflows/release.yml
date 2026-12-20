@@ -36,12 +36,15 @@ jobs:
           mkdir -p dist
           TAG="${GITHUB_REF_NAME}"
           VERSION="${TAG#v}"
+          go mod vendor
           for arch in amd64 arm64; do
-            GOOS=linux GOARCH="${arch}" go build -trimpath -buildvcs=false \
-              -ldflags="-s -w -buildid= -X main.version=${VERSION}" \
+            GOOS=linux GOARCH="${arch}" go build -trimpath -buildvcs=false -mod=vendor \
+              -ldflags="-s -w -buildid= -X github.com/securemyvps/securemyvps/pkg/version.Version=${VERSION}" \
               -o "dist/securemyvps_${TAG}_linux_${arch}" ./cmd/securemyvps
           done
-          (cd dist && sha256sum securemyvps_* > SHA256SUMS.txt)
+          sed "s/@VERSION@/${TAG}/" scripts/harden.sh > dist/harden.sh
+          chmod +x dist/harden.sh
+          (cd dist && sha256sum securemyvps_* harden.sh > SHA256SUMS.txt)
           cat dist/SHA256SUMS.txt
 
       - name: Install cosign and Syft (pinned release binaries)
@@ -73,7 +76,7 @@ jobs:
           cd dist
           cosign sign-blob --yes --bundle SHA256SUMS.txt.cosign.bundle SHA256SUMS.txt
           cosign sign-blob --yes --bundle sbom.spdx.json.cosign.bundle sbom.spdx.json
-          for f in securemyvps_*; do
+          for f in securemyvps_* harden.sh; do
             [[ -f "$f" ]] || continue
             cosign sign-blob --yes --bundle "${f}.cosign.bundle" "$f"
           done
