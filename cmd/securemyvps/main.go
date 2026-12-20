@@ -1,24 +1,192 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"os"
+	"strings"
+
+	"github.com/securemyvps/securemyvps/pkg/apply"
+	"github.com/securemyvps/securemyvps/pkg/backup"
+	"github.com/securemyvps/securemyvps/pkg/plan"
+	"github.com/securemyvps/securemyvps/pkg/rollback"
+	"github.com/securemyvps/securemyvps/pkg/shell"
+	"github.com/securemyvps/securemyvps/pkg/version"
+	"github.com/vpsinspect/vpsinspect/pkg/checks"
+	"github.com/vpsinspect/vpsinspect/pkg/facts"
+	"github.com/vpsinspect/vpsinspect/pkg/guide"
 )
 
-// version is the release version. The release workflow replaces it at build
-// time with -ldflags "-X main.version=<version>".
-var version = "0.0.0-dev"
-
 func main() {
-	showVersion := flag.Bool("version", false, "print version and exit")
-	flag.Parse()
+	if len(os.Args) < 2 {
+		usage()
+		os.Exit(2)
+	}
+	switch os.Args[1] {
+	case "version", "--version", "-version":
+		fmt.Println(version.Version)
+	case "plan":
+		os.Exit(cmdPlan(os.Args[2:]))
+	case "apply":
+		os.Exit(cmdApply(os.Args[2:]))
+	case "confirm":
+		os.Exit(cmdConfirm(os.Args[2:]))
+	case "undo":
+		os.Exit(cmdUndo(os.Args[2:]))
+	case "help", "-h", "--help":
+		usage()
+	default:
+		fmt.Fprintf(os.Stderr, "unknown command: %s\n", os.Args[1])
+		usage()
+		os.Exit(2)
+	}
+}
 
-	if *showVersion {
-		fmt.Println(version)
-		return
+func usage() {
+	fmt.Fprintf(os.Stderr, `securemyvps %s — guided VPS hardening with rollback safety
+
+Usage:
+  securemyvps plan [--risk safe|moderate|disruptive] [--only RULE,...]
+  securemyvps apply [--dry-run] [--risk ...] [--only ...] [--yes]
+  securemyvps confirm --id BACKUP_ID
+  securemyvps undo --id BACKUP_ID [--force]
+
+Requires root for apply/undo. Runs vpsinspect checks in-process before and after apply.
+
+One-liner (audit + guide + optional apply):
+  curl -fsSL https://github.com/securemyvps/securemyvps/releases/latest/download/harden.sh | sudo bash -s -- plan
+
+`, version.Version)
+}
+
+func cmdPlan(args []string) int {
+	fs := flag.NewFlagSet("plan", flag.ExitOnError)
+	risk := fs.String("risk", "", "filter actions by risk tier")
+	only := fs.String("only", "", "comma-separated rule IDs")
+	withGuide := fs.Bool("guide", true, "print hardening guide after plan")
+	_ = fs.Parse(args)
+
+	collected, results, summary := audit()
+	actions := plan.Build(collected, results, plan.Options{
+		Only: splitCSV(*only),
+		Risk: plan.Risk(*risk),
+	})
+	fmt.Printf("securemyvps plan (host %s, score %d grade %s)\n\n", hostLine(collected), summary.Score, summary.Grade)
+	fmt.Print(plan.FormatText(actions))
+	if *withGuide {
+		fmt.Println()
+		fmt.Print(guide.FormatText(guide.Build(collected, results, summary)))
+	}
+	return 0
+}
+
+func cmdApply(args []string) int {
+	fs := flag.NewFlagSet("apply", flag.ExitOnError)
+	dryRun := fs.Bool("dry-run", false, "show actions without changing the system")
+	yes := fs.Bool("yes", false, "skip interactive confirmation")
+	risk := fs.String("risk", "", "only apply actions at this risk tier or lower is NOT enforced — use explicit --risk safe")
+	only := fs.String("only", "", "comma-separated rule IDs")
+	_ = fs.Parse(args)
+
+	if os.Geteuid() != 0 && !*dryRun {
+		fmt.Fprintln(os.Stderr, "apply requires root (use sudo)")
+		return 1
+	}
+	if !*yes && !*dryRun {
+		fmt.Fprintln(os.Stderr, "refusing to apply without --yes (or use --dry-run first)")
+		return 1
 	}
 
-	fmt.Fprintf(os.Stderr, "securemyvps %s (Phase 0 stub; remediation engine not wired yet)\n", version)
-	os.Exit(0)
+	ctx := context.Background()
+	r := shell.Exec{}
+	collected, results, before := audit()
+	res, err := apply.Run(ctx, r, collected, results, apply.Options{
+		DryRun:      *dryRun,
+		Yes:         *yes,
+		ArmRollback: !*dryRun,
+		PlanOpts: plan.Options{
+			Only: splitCSV(*only),
+			Risk: plan.Risk(*risk),
+		},
+	})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "apply failed: %v\n", err)
+		return 1
+	}
+	_, _, after := audit()
+	fmt.Print(apply.FormatResult(before, after, res))
+	return 0
+}
+
+func cmdConfirm(args []string) int {
+	fs := flag.NewFlagSet("confirm", flag.ExitOnError)
+	id := fs.String("id", "", "backup ID from apply")
+	_ = fs.Parse(args)
+	if *id == "" {
+		fmt.Fprintln(os.Stderr, "confirm requires --id BACKUP_ID")
+		return 1
+	}
+	if err := rollback.Disarm(context.Background(), shell.Exec{}, *id); err != nil {
+		fmt.Fprintf(os.Stderr, "confirm: %v\n", err)
+		return 1
+	}
+	fmt.Println("Rollback timer disarmed. Backup kept at", backup.Root+"/"+*id)
+	return 0
+}
+
+func cmdUndo(args []string) int {
+	fs := flag.NewFlagSet("undo", flag.ExitOnError)
+	id := fs.String("id", "", "backup ID to restore")
+	force := fs.Bool("force", false, "skip confirmation")
+	_ = fs.Parse(args)
+	if *id == "" {
+		*id = backup.LatestID()
+	}
+	if *id == "" {
+		fmt.Fprintln(os.Stderr, "undo requires --id BACKUP_ID (no backups found)")
+		return 1
+	}
+	if !*force {
+		fmt.Fprintf(os.Stderr, "use --force to restore backup %s\n", *id)
+		return 1
+	}
+	if err := backup.Restore(*id); err != nil {
+		fmt.Fprintf(os.Stderr, "undo: %v\n", err)
+		return 1
+	}
+	fmt.Println("Restored backup", *id)
+	return 0
+}
+
+func audit() (facts.Facts, []checks.Result, checks.Summary) {
+	collected, err := facts.Collect()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "collect facts: %v\n", err)
+		os.Exit(1)
+	}
+	results := checks.Evaluate(collected)
+	return collected, results, checks.Summarize(results)
+}
+
+func hostLine(f facts.Facts) string {
+	if f.Host.Hostname != "" {
+		return f.Host.Hostname
+	}
+	return f.OS.Summary()
+}
+
+func splitCSV(s string) []string {
+	if strings.TrimSpace(s) == "" {
+		return nil
+	}
+	parts := strings.Split(s, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		if p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }
