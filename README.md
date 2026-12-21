@@ -5,7 +5,7 @@
 <h1 align="center">securemyvps</h1>
 
 <p align="center">
-  VPS hardening that will not lock you out
+  Guided VPS hardening with rollback safety — built on <a href="https://github.com/vpsinspect/vpsinspect">vpsinspect</a>
 </p>
 
 <p align="center">
@@ -16,16 +16,83 @@
 
 ---
 
-## Status
+## What this repo does
 
-**Phase 0 — stub CLI.** The binary accepts `--version` and exits. The remediation engine lands in `v0.1`; there is nothing to run against a live server yet.
+**securemyvps** turns a **vpsinspect** audit into an actionable plan, then optionally **applies** a small set of remediations with backups and rollback. It is meant for operators who already ran (or will run) a read-only audit and want guardrails before changing SSH or firewall settings.
 
-## Build
+| Command | Purpose |
+|---|---|
+| `plan` | Re-audit in-process, list automatable fixes (by rule ID and risk), print the hardening **guide** |
+| `apply` | After `--dry-run` / `--yes`, apply selected fixes; arms rollback metadata |
+| `confirm` | Commit a backup after you verified SSH access |
+| `undo` | Restore from a backup ID |
+
+**Requires root** for `apply` and `undo`. **Audit + plan** can be tried without applying anything.
+
+## How the two repos fit together
+
+```text
+  vpsinspect          securemyvps
+  ───────────         ─────────────
+  audit.sh      ──►   harden.sh plan
+  --guide-only  ──►   plan (includes guide)
+  JSON / score  ──►   plan / apply (same checks engine)
+```
+
+- **[vpsinspect](https://github.com/vpsinspect/vpsinspect)** — read-only inspection, scoring, and `--guide` playbook output. Use this when you only want evidence and recommendations.
+- **securemyvps (this repo)** — same checks bundled in-process, plus **plan / apply / confirm / undo** for a subset of rules (updates, SSH drop-in, UFW on supported hosts). Disruptive steps stay explicit; lockout-prone changes expect keys and confirmation.
+
+## Quick start
+
+**Recommended path:** read-only audit first, then plan on the same machine.
 
 ```bash
-make build test
-./securemyvps --version
+# 1) Read-only audit (sibling project)
+curl -fsSL https://github.com/vpsinspect/vpsinspect/releases/latest/download/audit.sh | sudo bash
+
+# 2) Plan + guide (no changes)
+curl -fsSL https://github.com/securemyvps/securemyvps/releases/latest/download/harden.sh | sudo bash -s -- plan
+
+# 3) Preview changes, then apply when ready
+curl -fsSL https://github.com/securemyvps/securemyvps/releases/latest/download/harden.sh | sudo bash -s -- apply --dry-run
+curl -fsSL https://github.com/securemyvps/securemyvps/releases/latest/download/harden.sh | sudo bash -s -- apply --yes --risk safe --only VPS-UPD-001
 ```
+
+Release assets (`harden.sh`, binaries, `SHA256SUMS.txt`, Cosign bundles) are published per tag on [Releases](https://github.com/securemyvps/securemyvps/releases).
+
+## Build from source
+
+```bash
+make vendor build test
+./securemyvps plan
+sudo ./securemyvps apply --dry-run --yes
+```
+
+## What `apply` can automate (v0.1)
+
+Automation targets **failed or warning** checks only. Examples:
+
+| Rule ID | Risk | Summary |
+|---|---|---|
+| `VPS-UPD-001` | safe | Enable unattended security updates (apt) |
+| `VPS-SSH-CRYPTO` | moderate | Modern SSH KEX/ciphers in a drop-in |
+| `VPS-SSH-002`, `VPS-SSH-003` | disruptive | Disable password auth / root SSH (drop-in + `sshd -t`) |
+| `VPS-FW-001` | disruptive | UFW default deny + allow SSH (with rollback timer) |
+
+Firewall work beyond UFW, Cloudflare-only origins, and Docker publish rules are **audit + guide** in vpsinspect; plan them manually or extend securemyvps over time.
+
+## Safety model
+
+- **Dry-run first:** `apply --dry-run` shows actions without writing.
+- **Explicit consent:** `apply` refuses to run without `--yes` (or dry-run).
+- **Backups + rollback:** disruptive apply paths record state; use `confirm` / `undo --id …` per command help.
+- **Re-audit:** plan/apply runs checks before and after so you see score movement in the output.
+
+Run from a **second SSH session** before disabling password authentication or tightening firewall rules.
+
+## Status
+
+**v0.1 MVP** — plan/apply/confirm/undo, `harden.sh`, and integration with **vpsinspect** `v0.1.3` (audit + guide). Not a full CIS benchmark; focused on the same checklist family as vpsinspect.
 
 ## Verify a release
 
