@@ -1,4 +1,4 @@
-# github.com/vpsinspect/vpsinspect v0.1.5 => ../vpsinspect
+# github.com/vpsinspect/vpsinspect v0.1.6
 ## explicit; go 1.26
 github.com/vpsinspect/vpsinspect/pkg/baseline
 github.com/vpsinspect/vpsinspect/pkg/checks
@@ -6,4 +6,3 @@ github.com/vpsinspect/vpsinspect/pkg/facts
 github.com/vpsinspect/vpsinspect/pkg/guide
 github.com/vpsinspect/vpsinspect/pkg/report
 github.com/vpsinspect/vpsinspect/pkg/version
-# github.com/vpsinspect/vpsinspect => ../vpsinspect

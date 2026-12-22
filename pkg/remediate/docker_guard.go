@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"sort"
 	"strings"
 
@@ -71,10 +72,11 @@ func ApplyDockerUserGuard(ctx context.Context, r shell.Runner, sess *backup.Sess
 		return err
 	}
 
-	if err := insertReturn(ctx, r, "iptables", commentMark+"-ct", "-m", "conntrack", "--ctstate", "RELATED,ESTABLISHED", "-j", "RETURN"); err != nil {
+	// Append in evaluation order: established, Cloudflare allows, then drops.
+	if err := appendRule(ctx, r, "iptables", commentMark+"-ct", "-m", "conntrack", "--ctstate", "RELATED,ESTABLISHED", "-j", "RETURN"); err != nil {
 		return err
 	}
-	if err := insertReturn(ctx, r, "ip6tables", commentMark+"-ct", "-m", "conntrack", "--ctstate", "RELATED,ESTABLISHED", "-j", "RETURN"); err != nil {
+	if err := appendRule(ctx, r, "ip6tables", commentMark+"-ct", "-m", "conntrack", "--ctstate", "RELATED,ESTABLISHED", "-j", "RETURN"); err != nil {
 		return err
 	}
 
@@ -83,24 +85,24 @@ func ApplyDockerUserGuard(ctx context.Context, r shell.Runner, sess *backup.Sess
 		if strings.Contains(cidr, ":") {
 			family = "ip6tables"
 		}
-		if err := insertReturn(ctx, r, family, commentMark+"-cf-"+sanitizeComment(cidr),
+		if err := appendRule(ctx, r, family, commentMark+"-cf-"+sanitizeComment(cidr),
 			"-p", "tcp", "-m", "multiport", "--dports", "80,443", "-s", cidr, "-j", "RETURN"); err != nil {
 			return err
 		}
 	}
-	if err := insertReturn(ctx, r, "iptables", commentMark+"-web-drop", "-p", "tcp", "-m", "multiport", "--dports", "80,443", "-j", "DROP"); err != nil {
+	if err := appendRule(ctx, r, "iptables", commentMark+"-web-drop", "-p", "tcp", "-m", "multiport", "--dports", "80,443", "-j", "DROP"); err != nil {
 		return err
 	}
-	if err := insertReturn(ctx, r, "ip6tables", commentMark+"-web-drop", "-p", "tcp", "-m", "multiport", "--dports", "80,443", "-j", "DROP"); err != nil {
+	if err := appendRule(ctx, r, "ip6tables", commentMark+"-web-drop", "-p", "tcp", "-m", "multiport", "--dports", "80,443", "-j", "DROP"); err != nil {
 		return err
 	}
 
 	for _, port := range dropList {
 		tag := fmt.Sprintf("%s-tcp-%d", commentMark, port)
-		if err := insertReturn(ctx, r, "iptables", tag, "-p", "tcp", "--dport", fmt.Sprintf("%d", port), "-j", "DROP"); err != nil {
+		if err := appendRule(ctx, r, "iptables", tag, "-p", "tcp", "--dport", fmt.Sprintf("%d", port), "-j", "DROP"); err != nil {
 			return err
 		}
-		if err := insertReturn(ctx, r, "ip6tables", tag, "-p", "tcp", "--dport", fmt.Sprintf("%d", port), "-j", "DROP"); err != nil {
+		if err := appendRule(ctx, r, "ip6tables", tag, "-p", "tcp", "--dport", fmt.Sprintf("%d", port), "-j", "DROP"); err != nil {
 			return err
 		}
 	}
@@ -161,17 +163,35 @@ func wipeSecuremyvpsRules(ctx context.Context, r shell.Runner, bin, mark string)
 	return fmt.Errorf("exceeded rule wipe iterations for %s", bin)
 }
 
-func insertReturn(ctx context.Context, r shell.Runner, bin, comment string, rule ...string) error {
-	checkArgs := append([]string{"-C", "DOCKER-USER"}, rule...)
+func appendRule(ctx context.Context, r shell.Runner, bin, comment string, rule ...string) error {
+	withComment := append([]string{"-m", "comment", "--comment", comment}, rule...)
+	checkArgs := append([]string{"-C", "DOCKER-USER"}, withComment...)
 	if _, _, err := r.Run(ctx, bin, checkArgs...); err == nil {
 		return nil
 	}
-	insertArgs := append([]string{"-I", "DOCKER-USER", "-m", "comment", "--comment", comment}, rule...)
-	_, stderr, err := r.Run(ctx, bin, insertArgs...)
+	appendArgs := append([]string{"-A", "DOCKER-USER"}, withComment...)
+	_, stderr, err := r.Run(ctx, bin, appendArgs...)
 	if err != nil {
-		return fmt.Errorf("%s %s: %v: %s", bin, strings.Join(insertArgs, " "), err, stderr)
+		return fmt.Errorf("%s %s: %v: %s", bin, strings.Join(appendArgs, " "), err, stderr)
 	}
 	return nil
+}
+
+// RemoveDockerUserGuard deletes securemyvps-managed DOCKER-USER rules and the manifest.
+func RemoveDockerUserGuard(ctx context.Context, r shell.Runner) error {
+	mark := "securemyvps-guard"
+	if err := wipeSecuremyvpsRules(ctx, r, "iptables", mark); err != nil {
+		return err
+	}
+	if err := wipeSecuremyvpsRules(ctx, r, "ip6tables", mark); err != nil {
+		return err
+	}
+	_ = osRemove(dockerGuardManifestPath)
+	return nil
+}
+
+func osRemove(path string) error {
+	return os.Remove(path)
 }
 
 func sanitizeComment(s string) string {
