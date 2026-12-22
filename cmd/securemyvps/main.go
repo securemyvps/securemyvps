@@ -10,6 +10,7 @@ import (
 	"github.com/securemyvps/securemyvps/pkg/apply"
 	"github.com/securemyvps/securemyvps/pkg/backup"
 	"github.com/securemyvps/securemyvps/pkg/plan"
+	"github.com/securemyvps/securemyvps/pkg/remediate"
 	"github.com/securemyvps/securemyvps/pkg/rollback"
 	"github.com/securemyvps/securemyvps/pkg/shell"
 	"github.com/securemyvps/securemyvps/pkg/version"
@@ -170,6 +171,12 @@ func cmdUndo(args []string) int {
 	}
 	if err := backup.Restore(*id); err != nil {
 		fmt.Fprintf(os.Stderr, "undo: %v\n", err)
+		return 1
+	}
+	ctx := context.Background()
+	runner := shell.Exec{}
+	if err := remediate.RemoveDockerUserGuard(ctx, runner); err != nil {
+		fmt.Fprintf(os.Stderr, "undo: clear docker guard rules: %v\n", err)
 		return 1
 	}
 	fmt.Println("Restored backup", *id)
