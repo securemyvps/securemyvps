@@ -51,6 +51,7 @@ func Run(ctx context.Context, r shell.Runner, collected facts.Facts, results []c
 	res.BackupID = sess.ID
 
 	needsTimer := false
+	dockerGuardApplied := false
 	for _, a := range actions {
 		if !a.Automated {
 			res.Skipped = append(res.Skipped, a.RuleID+": "+a.SkipReason)
@@ -84,6 +85,16 @@ func Run(ctx context.Context, r shell.Runner, collected facts.Facts, results []c
 			if err := remediate.ApplyUFWDefaultDeny(ctx, r); err != nil {
 				return res, err
 			}
+			res.Applied = append(res.Applied, a.RuleID)
+		case "VPS-FW-002", "VPS-WEB-001":
+			if dockerGuardApplied {
+				res.Applied = append(res.Applied, a.RuleID+"(already applied)")
+				continue
+			}
+			if err := remediate.ApplyDockerUserGuard(ctx, r, sess, collected); err != nil {
+				return res, err
+			}
+			dockerGuardApplied = true
 			res.Applied = append(res.Applied, a.RuleID)
 		default:
 			res.Skipped = append(res.Skipped, a.RuleID+": no executor wired")

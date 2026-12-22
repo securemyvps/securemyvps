@@ -78,8 +78,9 @@ Automation targets **failed or warning** checks only. Examples:
 | `VPS-SSH-CRYPTO` | moderate | Modern SSH KEX/ciphers in a drop-in |
 | `VPS-SSH-002`, `VPS-SSH-003` | disruptive | Disable password auth / root SSH (drop-in + `sshd -t`) |
 | `VPS-FW-001` | disruptive | UFW default deny + allow SSH (with rollback timer) |
+| `VPS-WEB-001`, `VPS-FW-002` | disruptive / moderate | DOCKER-USER: Cloudflare-only 80/443 + drop other published TCP ports |
 
-Firewall work beyond UFW, Cloudflare-only origins, and Docker publish rules are **audit + guide** in vpsinspect; plan them manually or extend securemyvps over time.
+`apply` can install **DOCKER-USER** ingress guards for **`VPS-WEB-001`** (Cloudflare-only on 80/443) and **`VPS-FW-002`** (drop other published ports). Bindings stay on `0.0.0.0` until you change compose files; re-audit to confirm the score moves.
 
 ## Safety model
 

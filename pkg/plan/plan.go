@@ -71,6 +71,18 @@ func Build(f facts.Facts, results []checks.Result, opt Options) []Action {
 			Description: "UFW only: default deny incoming, allow OpenSSH, enable IPv6 — arms rollback timer.",
 			Automated:   f.Firewall.Backend == "ufw" || f.Firewall.Backend == "",
 		},
+		{
+			RuleID: "VPS-WEB-001", Risk: RiskDisruptive,
+			Title:       "DOCKER-USER: Cloudflare-only ingress on ports 80/443",
+			Description: "Inserts DOCKER-USER rules so only Cloudflare origin ranges reach published web ports; drops direct internet hits.",
+			Automated:   f.Docker.Present && f.Docker.Readable,
+		},
+		{
+			RuleID: "VPS-FW-002", Risk: RiskModerate,
+			Title:       "DOCKER-USER: drop internet ingress to published container ports",
+			Description: "Same apply as VPS-WEB-001 plus DROP rules for other publicly published TCP ports (bindings stay; ingress filtered).",
+			Automated:   f.Docker.Present && f.Docker.Readable,
+		},
 	}
 
 	var out []Action
@@ -101,6 +113,10 @@ func Build(f facts.Facts, results []checks.Result, opt Options) []Action {
 		if a.RuleID == "VPS-FW-001" && f.Firewall.Backend != "" && f.Firewall.Backend != "ufw" {
 			a.Automated = false
 			a.SkipReason = fmt.Sprintf("automatic UFW apply not available for backend %q yet", f.Firewall.Backend)
+		}
+		if (a.RuleID == "VPS-FW-002" || a.RuleID == "VPS-WEB-001") && (!f.Docker.Present || !f.Docker.Readable) {
+			a.Automated = false
+			a.SkipReason = "docker metadata unreadable — run as root"
 		}
 		if a.RuleID == "VPS-SSH-002" || a.RuleID == "VPS-SSH-003" {
 			if !hasLoginKey(f) {
