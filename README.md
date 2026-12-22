@@ -92,7 +92,7 @@ Run from a **second SSH session** before disabling password authentication or ti
 
 ## Status
 
-**v0.1 MVP** — plan/apply/confirm/undo, `harden.sh`, and integration with **vpsinspect** `v0.1.3` (audit + guide). Not a full CIS benchmark; focused on the same checklist family as vpsinspect.
+**v0.1 MVP** — plan/apply/confirm/undo, `harden.sh`, and in-process **vpsinspect** audit with the same rich plan report (score bar, priority guide, LLM copy block). Not a full CIS benchmark; focused on the same checklist family as vpsinspect.
 
 ## Verify a release
 

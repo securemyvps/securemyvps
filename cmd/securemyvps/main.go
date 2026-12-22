@@ -15,7 +15,8 @@ import (
 	"github.com/securemyvps/securemyvps/pkg/version"
 	"github.com/vpsinspect/vpsinspect/pkg/checks"
 	"github.com/vpsinspect/vpsinspect/pkg/facts"
-	"github.com/vpsinspect/vpsinspect/pkg/guide"
+	"github.com/vpsinspect/vpsinspect/pkg/report"
+	inspectver "github.com/vpsinspect/vpsinspect/pkg/version"
 )
 
 func main() {
@@ -64,7 +65,9 @@ func cmdPlan(args []string) int {
 	fs := flag.NewFlagSet("plan", flag.ExitOnError)
 	risk := fs.String("risk", "", "filter actions by risk tier")
 	only := fs.String("only", "", "comma-separated rule IDs")
-	withGuide := fs.Bool("guide", true, "print hardening guide after plan")
+	plainOut := fs.Bool("plain", false, "legacy layout for scripts")
+	noColor := fs.Bool("no-color", false, "disable ANSI colors")
+	noAnimate := fs.Bool("no-animate", false, "disable progressive reveal between sections")
 	_ = fs.Parse(args)
 
 	collected, results, summary := audit()
@@ -72,13 +75,27 @@ func cmdPlan(args []string) int {
 		Only: splitCSV(*only),
 		Risk: plan.Risk(*risk),
 	})
-	fmt.Printf("securemyvps plan (host %s, score %d grade %s)\n\n", hostLine(collected), summary.Score, summary.Grade)
-	fmt.Print(plan.FormatText(actions))
-	if *withGuide {
-		fmt.Println()
-		fmt.Print(guide.FormatText(guide.Build(collected, results, summary)))
-	}
+	opts := report.DefaultOptions(os.Stdout, *noColor, *noAnimate)
+	opts.Plain = *plainOut
+	opts.Mode = report.ModePlan
+	opts.ToolLabel = fmt.Sprintf("%s %s + %s %s", version.Name, version.Version, inspectver.Name, inspectver.Version)
+	opts.PlanActions = toReportPlan(actions)
+	report.Render(os.Stdout, collected, results, summary, opts)
 	return 0
+}
+
+func toReportPlan(actions []plan.Action) []report.PlanAction {
+	out := make([]report.PlanAction, 0, len(actions))
+	for _, a := range actions {
+		out = append(out, report.PlanAction{
+			RuleID:     a.RuleID,
+			Risk:       string(a.Risk),
+			Title:      a.Title,
+			Automated:  a.Automated,
+			SkipReason: a.SkipReason,
+		})
+	}
+	return out
 }
 
 func cmdApply(args []string) int {
