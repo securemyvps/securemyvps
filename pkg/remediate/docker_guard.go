@@ -53,9 +53,8 @@ func ApplyDockerUserGuard(ctx context.Context, r shell.Runner, sess *backup.Sess
 	}
 	sort.Ints(dropList)
 
-	if err := sess.Capture(dockerGuardManifestPath); err != nil {
-		// first run may not exist
-	}
+	// Best-effort backup of the previous manifest; the first run has none yet.
+	_ = sess.Capture(dockerGuardManifestPath)
 
 	if err := ensureDockerUserChain(ctx, r, "iptables"); err != nil {
 		return err
