@@ -193,13 +193,6 @@ func audit() (facts.Facts, []checks.Result, checks.Summary) {
 	return collected, results, checks.Summarize(results)
 }
 
-func hostLine(f facts.Facts) string {
-	if f.Host.Hostname != "" {
-		return f.Host.Hostname
-	}
-	return f.OS.Summary()
-}
-
 func splitCSV(s string) []string {
 	if strings.TrimSpace(s) == "" {
 		return nil
